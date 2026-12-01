@@ -3,7 +3,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 import pytest
 from translation_engine import translate_text
 
-@pytest.mark.parametrize("telugu, expected", [
+USER_CORRECTIONS = [
     ("చైతన్య", "àµjêŸìu"),
     ("స్కూల్", "ú£«\\öËÀ"),
     ("కలర్స్", "ÚÛõôÂq"),
@@ -37,6 +37,9 @@ from translation_engine import translate_text
     ("స్పీకర్", "úˆpÚÛôÂ"),  # ప-vattu (112), as in ఎస్పీ; was the స్వీ vattu
     ("పక్షాలు", "í£¤¥õª"),
     ("ఘాటుగా", "íÆ£«åªÞ¥"),
-])
+]
+
+
+@pytest.mark.parametrize("telugu, expected", USER_CORRECTIONS)
 def test_user_word_corrections(telugu, expected):
     assert translate_text(telugu) == expected

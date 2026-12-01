@@ -8,51 +8,13 @@ gives the vendor's rendering of that syllable, which the engine must reproduce.
 """
 import os
 import sys
-from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 from translation_engine import translate_text, run_selftest  # noqa: E402
 from linguistic_utils import robust_encode  # noqa: E402
-
-KEYMAP = Path(__file__).resolve().parents[1] / "reference" / "Telugu4CEnglishPhonetic.ini"
-
-
-def _load_keymap():
-    table = {}
-    for line in KEYMAP.read_text(encoding="latin-1").splitlines():
-        parts = line.strip().split("=")
-        if len(parts) != 3 or line.startswith("'") or parts[1] in table:
-            continue  # the driver uses the first definition of a key sequence
-        try:
-            table[parts[1]] = [int(x) for x in parts[2].split(",") if x.strip()]
-        except ValueError:
-            pass
-    return table
-
-
-_TABLE = _load_keymap()
-
-
-def type_keys(keys):
-    """Bytes the 4C Lipika driver produces for a typed key sequence."""
-    buf, hist = [], []
-    for ch in keys:
-        hist.append(str(ord(ch)))
-        for n in range(min(8, len(hist)), 0, -1):
-            out = _TABLE.get("".join(hist[-n:]))
-            if out is not None:
-                for b in out:
-                    if b == 8:
-                        if buf:
-                            buf.pop()
-                    else:
-                        buf.append(b)
-                break
-        else:
-            buf.append(ord(ch))
-    return buf
+from keymap import type_keys  # noqa: E402
 
 
 # (Telugu, phonetic keys) pairs whose engine output must equal the keymap's.
@@ -69,6 +31,14 @@ KEYMAP_CASES = [
     ("డ్డూ", "DDoo"), ("డ్డి", "DDi"), ("ళ్యా", "LyA"), ("ర్రె", "rre"), ("వెళ్లే", "veLlE"),
     ("ప్లా", "plA"), ("స్సా", "ssA"), ("స్వా", "svA"), ("స్వ", "sva"), ("స్వీ", "svee"),
     ("స్తీ", "stee"), ("స్నీ", "snee"), ("స్పీ", "spee"), ("ప్లీ", "plee"), ("ట్రాఫిక్", "TrAfik"),
+    # vattus: ఠ, హ, aspirates (ఫ ఢ భ ఖ ఝ), క
+    ("నిష్ఠ", "nishTha"), ("అర్హత", "arhata"), ("క్ఫ", "kfa"), ("క్ఢ", "kDha"), ("ద్భ", "dbha"),
+    ("క్ఖ", "kkha"), ("క్ఝ", "kjha"), ("క్కి", "kki"), ("క్కే", "kkE"), ("క్కె", "kke"),
+    ("అక్కడి", "akkaDi"), ("హక్కు", "hakku"), ("ఎక్కే", "ekkE"),
+    # vowel signs over a vattu
+    ("స్టో", "sTO"), ("స్తో", "stO"), ("స్పొ", "spo"), ("పోస్టు", "pOsTu"), ("ర్షి", "rshi"),
+    ("ధ్కా", "dhkA"), ("ధ్వి", "dhvi"), ("ద్ధీ", "ddhee"), ("చ్రి", "cri"), ("చ్రీ", "cree"),
+    ("ప్రో", "prO"), ("య్యే", "yyE"), ("యూ", "yoo"), ("చేసుకోవాలి", "cEsukOvAli"),
     # halant (pollu) forms
     ("ఘ్", "gh"), ("ఛ్", "C"), ("ఝ్", "jh"), ("ఢ్", "Dh"), ("థ్", "th"), ("ధ్", "dh"),
     ("భ్", "bh"), ("మ్", "m"), ("య్", "y"), ("వ్", "v"), ("శ్", "S"), ("ష్", "sh"), ("హ్", "h"),

@@ -30,22 +30,11 @@ from translation_mappings import (
     U_NA, U_RA, U_LA, U_VA, U_MA, U_YA, U_BA, U_LLA, U_KA,
     U_TA, U_JA, U_SA, U_SSA, U_GHA, U_DHA, U_GA, U_SHA,
     CONJUNCT_RULES, SPECIAL_RA_CLUSTERS, SHARED_VATTUS, FORCE_VATTU_BEFORE_POST, HALANT_FORMS,
-    REVERSE_MAP, GROUND_TRUTH, GLOBAL_CORRECTIONS, EDITORIAL_CORRECTIONS, PHRASE_MAPPINGS
+    GROUND_TRUTH, GLOBAL_CORRECTIONS, EDITORIAL_CORRECTIONS, PHRASE_MAPPINGS
 )
 
 # Import utils
 from linguistic_utils import segmentize, robust_encode, CP1252_SPECIALS
-
-# Pre-calculate sorted match keys and max lookahead for decoding optimization
-_MATCH_KEYS = sorted(REVERSE_MAP.keys(), key=len, reverse=True)
-_MAX_LOOKAHEAD = len(_MATCH_KEYS[0]) if _MATCH_KEYS else 1
-
-def _get_sorted_keys():
-    global _MATCH_KEYS, _MAX_LOOKAHEAD
-    if len(_MATCH_KEYS) != len(REVERSE_MAP):
-        _MATCH_KEYS = sorted(REVERSE_MAP.keys(), key=len, reverse=True)
-        _MAX_LOOKAHEAD = len(_MATCH_KEYS[0]) if _MATCH_KEYS else 1
-    return _MATCH_KEYS, _MAX_LOOKAHEAD
 
 import translation_mappings as _tm
 
@@ -87,6 +76,16 @@ def _append_post_mods(result, post_mods):
     return result
 
 
+def _vattu_bytes(subs):
+    """Glyph bytes of the vattus (subjoined consonants) in `subs`, in order."""
+    out = []
+    for v in subs:
+        vb = CONSONANTS.get(v, {}).get('vattu') or SHARED_VATTUS.get(v)
+        if vb:
+            out.extend(vb)
+    return out
+
+
 def _consonant_uses_head_i(cinfo, matra):
     """Return True if this consonant's I/II/U/O/OO matra is handled by an alternate head glyph."""
     if matra == M_I and cinfo.get('head_i') is not None:
@@ -124,7 +123,7 @@ def assemble_syllable(syl, editorial_mode=False):
         if char == ANUSVARA:
             return [217]
         if char == VISARGA:
-            return [95]
+            return [108]   # ః glyph (95 is the గ vattu)
         if char == HALANT:
             return [194]
         
@@ -197,7 +196,7 @@ def assemble_syllable(syl, editorial_mode=False):
         if base == ANUSVARA:
             return [217]
         if base == VISARGA:
-            return [95]
+            return [108]
         if base == HALANT:
             return [194]
             
@@ -266,8 +265,6 @@ def assemble_syllable(syl, editorial_mode=False):
             for v in post_subs:
                 vinfo = CONSONANTS.get(v, {})
                 vb = vinfo.get('vattu') or (SHARED_VATTUS[v] if v in SHARED_VATTUS else None)
-                if v == '\u0C15':
-                    vb = [101] if base != '\u0C30' and (base == '\u0C37' or matra in {M_I, M_II, M_U, M_UU, M_O, M_OO}) else [92]
                 if vb: result.extend(vb)
             _append_post_mods(result, post_mods)
             return result
@@ -287,7 +284,9 @@ def assemble_syllable(syl, editorial_mode=False):
     # --- 2. matra_override (full sequence replacement) ---
     matra_override = cinfo.get('matra_override', {})
     if matra in matra_override:
-        result = list(matra_override[matra])
+        # The override replaces head + vowel sign only; vattus still attach
+        # (ధ్వి = 67,197,121; మ్మె = 238,181,170,116).
+        result = _vattu_bytes(pre_subs) + list(matra_override[matra]) + _vattu_bytes(post_subs)
         _append_post_mods(result, post_mods)
         return result
 
@@ -318,10 +317,11 @@ def assemble_syllable(syl, editorial_mode=False):
         post_override = cinfo.get(f'{m_name}_post')
         if post_override is None:
             post_override = cinfo.get(f'matra_{m_name}_post')
-        # 136 is the ీ mark for స/ప-shaped heads and stays under a vattu
-        # (స్తీ = 250,136,104; స్వీ = 250,136,121; ప్లీ = 237,136,120).
+        # Consonant-specific ి / ీ marks stay under a vattu: 136 is the ీ of
+        # స/ప-shaped heads (స్తీ = 250,136,104), 168 the ి of క/ట/ణ (క్కి = 218,168,92).
         if post_subs and matra in {M_I, M_II, M_E, M_EE, M_AI, M_O, M_OO, M_AU} \
-                and not (matra == M_II and post_override == 136):
+                and not (matra == M_II and post_override == 136) \
+                and not (matra == M_I and post_override == 168):
             if isinstance(post_override, list):
                 if 203 not in post_override:
                     post_override = None
@@ -451,11 +451,6 @@ def assemble_syllable(syl, editorial_mode=False):
         vb = vinfo.get('vattu')
         if vb is None and v in SHARED_VATTUS:
             vb = SHARED_VATTUS[v]
-        if v == '\u0C15': # U_KA
-            if base != '\u0C30' and (base == '\u0C37' or matra in {M_I, M_II, M_U, M_UU, M_O, M_OO}):
-                vb = [101]
-            else:
-                vb = [92]
         if vb:
             if v == U_DA and context_head == 68:
                 pass
@@ -526,16 +521,6 @@ def normalize_punctuation(text):
     text = re.sub(r'[ \t\r\n]+', ' ', text)
     text = re.sub(r'[ \t]+([,.!?])', r'\1', text)
     return text
-
-
-class ProtectedToken:
-    """Ensures validated tokens are locked from subsequent re-mapping layers."""
-    def __init__(self, value, is_protected=True):
-        self.value = value
-        self.is_protected = is_protected
-
-    def __repr__(self):
-        return self.value
 
 
 class SequentialConverter:
@@ -622,35 +607,145 @@ class SequentialConverter:
 
     @staticmethod
     def legacy_to_unicode(data):
-        """Legacy -> Unicode Decoding Engine."""
+        """Legacy -> Unicode: greedy longest match against the reverse table."""
         if isinstance(data, str):
-            data = data.encode('cp1252', errors='replace')
-
-        byte_tuple = tuple(data)
-        n = len(byte_tuple)
-        i = 0
-        tokens = []
-
-        match_keys, max_lookahead = _get_sorted_keys()
-
-        while i < n:
-            match_found = False
-            for length in range(min(max_lookahead, n - i), 0, -1):
-                chunk = byte_tuple[i: i + length]
-                if chunk in REVERSE_MAP:
-                    tokens.append(ProtectedToken(REVERSE_MAP[chunk]))
-                    i += length
-                    match_found = True
-                    break
-
-            if not match_found:
-                char = bytes([byte_tuple[i]]).decode('cp1252', errors='replace')
-                tokens.append(ProtectedToken(char, is_protected=False))
-                i += 1
-
-        text = "".join(str(t) for t in tokens)
-        text = normalize_punctuation(text)
+            data = robust_encode(data)
+        table, max_len = _reverse_table()
+        lines = []
+        for line in bytes(data).replace(b'\r\n', b'\n').split(b'\n'):
+            bt, i, out, pending_ra = tuple(line), 0, [], False
+            while i < len(bt):
+                for length in range(min(max_len, len(bt) - i), 0, -1):
+                    uni = table.get(bt[i:i + length])
+                    if uni is not None:
+                        i += length
+                        break
+                else:
+                    uni = bytes([bt[i]]).decode('cp1252', errors='replace')
+                    i += 1
+                if uni == _RA_VATTU:
+                    pending_ra = True        # the ర-vattu glyph precedes its host consonant
+                    continue
+                if pending_ra:
+                    host = _CLUSTER_START.match(uni)
+                    uni = uni[:host.end()] + _RA_VATTU + uni[host.end():] if host else _RA_VATTU + uni
+                    pending_ra = False
+                if _LONE_VATTU.fullmatch(uni) and out:
+                    # Typed text may put a vattu after the vowel sign (క్షి + ్మ);
+                    # Unicode needs it before the sign (క్ష్మి).
+                    prev = out[-1]
+                    signs = _TRAILING_SIGNS.search(prev)
+                    if signs and signs.start() > 0:
+                        out[-1] = prev[:signs.start()] + uni + prev[signs.start():]
+                        continue
+                out.append(uni)
+            if pending_ra:
+                out.append(_RA_VATTU)
+            text = re.sub(r'[ \t]+', ' ', ''.join(out))
+            lines.append(re.sub(r' +([,.!?])', r'\1', text))
+        text = '\n'.join(lines).replace(HALANT + HALANT, HALANT)
         return unicodedata.normalize("NFC", text)
+
+
+_REVERSE_TABLE = None
+_RA_VATTU = HALANT + U_RA
+_CLUSTER_START = re.compile(r'[క-హ](?:్[క-హ])*')
+_NON_TELUGU_LETTER = re.compile(r'[^ఀ-౿​‌ .,0-9-]')
+_LONE_VATTU = re.compile(r'్[క-హ]')
+_TRAILING_SIGNS = re.compile(r'[ఁ-ఃా-ౌౕౖ]+$')
+
+
+def _reverse_table():
+    """Legacy byte sequence -> Unicode, built once on first use.
+
+    Generated from the forward engine itself (every consonant, two- and common
+    three-consonant cluster with every vowel sign, halant forms, vowels, phrase
+    entries), plus the 4C Lipika keymap's typed forms so text keyed with the
+    vendor driver decodes too. When several spellings share bytes, engine forms
+    beat phrase entries, which beat keymap forms; then the shortest wins.
+    """
+    global _REVERSE_TABLE, IS_SEVEN_PARAGRAPH, USE_ALT_AA_FOR_VATTU
+    if _REVERSE_TABLE is not None:
+        return _REVERSE_TABLE
+    import keymap
+    saved_flags = (IS_SEVEN_PARAGRAPH, USE_ALT_AA_FOR_VATTU)
+    IS_SEVEN_PARAGRAPH, USE_ALT_AA_FOR_VATTU = False, True   # standard (non-homework) forms
+    try:
+        _REVERSE_TABLE = _build_reverse_table(keymap)
+    finally:
+        IS_SEVEN_PARAGRAPH, USE_ALT_AA_FOR_VATTU = saved_flags
+    return _REVERSE_TABLE
+
+
+def _build_reverse_table(keymap):
+    best = {}
+
+    def add(uni, seq, priority):
+        seq = tuple(seq)
+        if not seq or any(b > 255 for b in seq):
+            return
+        cand = (priority, len(uni), uni)
+        if seq not in best or cand < best[seq]:
+            best[seq] = cand
+
+    signs = [None] + [m for m in MATRAS if m not in (ANUSVARA, VISARGA)]
+    # ఱ draws like ర but its vattu would be placed after the consonant, which
+    # would swallow the next syllable's (pre-base) ర-vattu; decode it as ర.
+    consonants = list(CONSONANTS)
+    subjoined = [c for c in CONSONANTS if c != _tm.U_RRA]
+    for c in consonants:
+        for m in signs:
+            add(c + (m or ''), render(c + (m or ''))[0], 0)
+        add(c + HALANT, render(c + HALANT)[0], 0)
+        for c2 in subjoined:
+            pair = c + HALANT + c2
+            for m in signs:
+                add(pair + (m or ''), render(pair + (m or ''))[0], 0)
+            add(pair + HALANT, render(pair + HALANT)[0], 0)
+            for c3 in (U_RA, U_YA, U_VA):
+                for m in signs:
+                    syl = pair + HALANT + c3 + (m or '')
+                    add(syl, render(syl)[0], 0)
+    for vowel, seq in VOWELS.items():
+        add(vowel, seq, 4 if vowel in _PLACEHOLDER_VOWELS else 0)
+    for key, val in PHRASE_MAPPINGS.items():
+        if not _NON_TELUGU_LETTER.search(key):   # skip OCR-garbage correction keys
+            add(unicodedata.normalize("NFC", key), robust_encode(val), 1)
+    for key, val in SPECIAL_RA_CLUSTERS.items():
+        add(key, val, 1)
+    if keymap.available():
+        for c, ck in keymap.CONSONANT_KEYS.items():
+            add(c + HALANT, keymap.type_keys(ck), 2)
+            for m, mk in keymap.VOWEL_SIGN_KEYS.items():
+                add(c + (m or ''), keymap.type_keys(ck + mk), 2)
+                for c2, c2k in keymap.CONSONANT_KEYS.items():
+                    add(c + HALANT + c2 + (m or ''), keymap.type_keys(ck + c2k + mk), 2)
+        for cluster, key in keymap.CLUSTER_KEYS.items():
+            for m, mk in keymap.VOWEL_SIGN_KEYS.items():
+                add(cluster + (m or ''), keymap.type_keys(key + mk), 2)
+    for sign, info in MATRAS.items():            # stray vowel signs / ం / ః
+        for field in ('post', 'alt_post', 'pre'):
+            val = info.get(field)
+            for b in (val if isinstance(val, list) else [val] if val else []):
+                add(sign, [b], 3)
+    for b in (192, 194, 195):                    # stray halant marks
+        add(HALANT, [b], 3)
+    for c in subjoined:                          # a lone vattu continues a longer cluster
+        vb = CONSONANTS[c].get('vattu') or SHARED_VATTUS.get(c)
+        if vb:
+            add(HALANT + c, vb, 3)
+    add(_RA_VATTU, [119], 3)                     # wide ర-vattu of 3-consonant clusters (స్త్రీ)
+    for c in consonants:                         # bare head glyph (consonant before a vattu)
+        head = CONSONANTS[c].get('head')
+        if isinstance(head, int) and not CONSONANTS[c].get('head2'):   # ఠ/ఫ always carry a mark
+            add(c, [head], 4)
+    table = {seq: cand[2] for seq, cand in best.items()}
+    return table, max(map(len, table))
+
+
+# Vowels the 4C font has no glyph for; VOWELS maps them to a look-alike, so they
+# must never win a reverse lookup over the real vowel (ఎ, ఏ).
+_PLACEHOLDER_VOWELS = {'ఋ', 'ౠ', 'ఌ', 'ౡ'}
 
 
 def render(text, editorial_mode=False):
@@ -666,16 +761,16 @@ def de_render(data):
 
 
 def run_selftest(verbose=False):
-    """Run all GROUND_TRUTH test cases and return (passed, total, report_str)."""
-    import unicodedata as _ud
+    """Run all GROUND_TRUTH cases through translate_text (the full pipeline the
+    apps use) and return (passed, total, report_str)."""
     passed = 0
     total = len(GROUND_TRUTH)
     lines = []
 
     for unicode_text, expected_bytes in GROUND_TRUTH:
-        unicode_text = _ud.normalize("NFC", unicode_text)
+        unicode_text = unicodedata.normalize("NFC", unicode_text)
         expected_raw = bytes(expected_bytes)
-        actual_raw, _, _ = render(unicode_text)
+        actual_raw = robust_encode(translate_text(unicode_text))
 
         if actual_raw == expected_raw:
             passed += 1

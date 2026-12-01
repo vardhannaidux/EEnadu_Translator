@@ -45,6 +45,8 @@ translator/
 ├── translation_engine.py           # Unicode → 4C Lipika engine (syllable assembly, phrases, CLI)
 ├── translation_mappings.py         # Glyph tables: consonants, vowel signs, conjunct rules, phrases
 ├── linguistic_utils.py             # Telugu syllable segmenter and CP1252 byte encoder
+├── keymap_rules.py                 # Generated syllable rules from the 4C Lipika keymap
+├── keymap.py                       # 4C Lipika keyboard-driver simulator (tests + legacy decoding)
 ├── config.py                       # Desktop settings (userdata/config.json) and rotating logger
 ├── app.py                          # Tkinter desktop application
 ├── backend/
@@ -53,7 +55,7 @@ translator/
 │   ├── schemas.py                  # Pydantic validation schemas
 │   ├── config.py                   # Web settings (CORS, rate limits, upload limits)
 │   └── tests/                      # API endpoint tests
-├── tests/                          # Translation regression tests (newsroom words, keymap, paragraphs)
+├── tests/                          # Regression tests: newsroom words, keymap, decoding, paragraphs
 ├── frontend-src/                   # React + Vite source for the web UI (`npm run build` → frontend/)
 ├── frontend/                       # Built web UI served by the backend
 ├── reference/                      # 4C Eenadu font and 4C Lipika keymaps used to verify mappings

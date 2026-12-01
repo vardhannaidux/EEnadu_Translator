@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from io import BytesIO
+from contextlib import asynccontextmanager
 
 # Ensure parent directory is in search path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -32,10 +33,20 @@ logger = setup_logger("backend_main")
 # Auth token — set API_AUTH_TOKEN env var in Render dashboard
 API_AUTH_TOKEN = os.environ.get("API_AUTH_TOKEN") or "eenadu_1976"
 
+@asynccontextmanager
+async def lifespan(_app):
+    # Build the legacy -> Unicode table (a few seconds) before serving requests,
+    # so the first decode request is not slow.
+    from translation_engine import _reverse_table
+    _reverse_table()
+    yield
+
+
 app = FastAPI(
     title="Eenadu 4C Lipika Translator API",
     description="REST API suite for bi-directional Telugu Unicode and 4C Lipika conversion.",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
 # CORS Middleware
