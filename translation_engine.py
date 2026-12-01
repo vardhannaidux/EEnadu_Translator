@@ -30,7 +30,7 @@ from translation_mappings import (
     PRE_BASE_SUBS, POST_BASE_SUBS, RA, U_HA, U_DA, U_PA, U_DDA,
     U_NA, U_RA, U_LA, U_VA, U_MA, U_YA, U_BA, U_LLA, U_KA,
     U_TA, U_JA, U_SA, U_SSA, U_GHA, U_DHA, U_GA, U_SHA,
-    CONJUNCT_RULES, SPECIAL_RA_CLUSTERS, SHARED_VATTUS, FORCE_VATTU_BEFORE_POST,
+    CONJUNCT_RULES, SPECIAL_RA_CLUSTERS, SHARED_VATTUS, FORCE_VATTU_BEFORE_POST, HALANT_FORMS,
     REVERSE_MAP, GROUND_TRUTH, GLOBAL_CORRECTIONS, EDITORIAL_CORRECTIONS, PHRASE_MAPPINGS
 )
 
@@ -280,11 +280,24 @@ def assemble_syllable(syl, editorial_mode=False):
 
     vattus_all = pre_subs + post_subs
 
+    # --- 0.5 Explicit halant (pollu) forms for consonants whose generic
+    # head + halant-mark composition renders wrongly in the 4C font. ---
+    if has_halant and not vattus_all and matra is None and base in HALANT_FORMS:
+        result = list(HALANT_FORMS[base])
+        for mod in post_mods:
+            mp = MATRAS.get(mod, {}).get('post')
+            if mp:
+                if isinstance(mp, list): result.extend(mp)
+                else: result.append(mp)
+        return result
+
     # --- 1. Syllable-level Conjunct Rules (Highest Priority) ---
     if IS_SEVEN_PARAGRAPH:
         pass
     else:
-        if not vattus_all:
+        # (base, None, None) rules describe the inherent-'a' form, so they must
+        # not fire for a halant syllable (e.g. ష్ would render as a full ష).
+        if not vattus_all and not has_halant:
             rule_key_none = (base, matra, None)
             if rule_key_none in CONJUNCT_RULES:
                 result = list(CONJUNCT_RULES[rule_key_none])
@@ -379,7 +392,8 @@ def assemble_syllable(syl, editorial_mode=False):
         if matra == M_AA and USE_ALT_AA_FOR_VATTU:
             pass
         elif matra in {M_I, M_II, M_O, M_OO}:
-            if base in {U_DA, U_DHA}:
+            # ద keeps its ది head (67) under a vattu: ద్ధి = 67,204,196, ద్వి = 67,121
+            if base in {U_DA, U_DHA} and not (base == U_DA and matra == M_I):
                 context_head = None
             elif base == U_LA and any(v != U_LA for v in post_subs):
                 context_head = None
@@ -397,7 +411,10 @@ def assemble_syllable(syl, editorial_mode=False):
         post_override = cinfo.get(f'{m_name}_post')
         if post_override is None:
             post_override = cinfo.get(f'matra_{m_name}_post')
-        if post_subs and matra in {M_I, M_II, M_E, M_EE, M_AI, M_O, M_OO, M_AU}:
+        # 136 is the ీ mark for స/ప-shaped heads and stays under a vattu
+        # (స్తీ = 250,136,104; స్వీ = 250,136,121; ప్లీ = 237,136,120).
+        if post_subs and matra in {M_I, M_II, M_E, M_EE, M_AI, M_O, M_OO, M_AU} \
+                and not (matra == M_II and post_override == 136):
             if isinstance(post_override, list):
                 if 203 not in post_override:
                     post_override = None
@@ -532,8 +549,6 @@ def assemble_syllable(syl, editorial_mode=False):
                 vb = [101]
             else:
                 vb = [92]
-        elif v == '\u0C1A' and base == '\u0C30': # U_CA under U_RA
-            vb = [159]
         if vb:
             if v == U_DA and context_head == 68:
                 pass
@@ -553,6 +568,13 @@ def assemble_syllable(syl, editorial_mode=False):
             vattu_before_post_matra = True
     except Exception:
         pass
+
+    # A halant syllable with a vattu puts the halant mark on the head, before
+    # the vattu: డ్స్ = 232,194,113 (as in ఫ్రెండ్స్, కలర్స్).
+    halant_emitted = False
+    if has_halant and p3_vattus:
+        p3.append(cinfo.get('tail_halant', 195))
+        halant_emitted = True
 
     if vattu_before_post_matra:
         p3.extend(p3_vattus)
@@ -581,7 +603,7 @@ def assemble_syllable(syl, editorial_mode=False):
             if isinstance(mp, list): p3.extend(mp)
             else: p3.append(mp)
 
-    if has_halant:
+    if has_halant and not halant_emitted:
         h_post = cinfo.get('tail_halant', 195)
         p3.append(h_post)
 
@@ -1018,7 +1040,9 @@ def translate_text(text, editorial_mode=False, homework_mode=None, strict_roundt
     
     # Configure Visual Engine flags directly
     IS_SEVEN_PARAGRAPH = is_seven_paragraph or is_homework
-    USE_ALT_AA_FOR_VATTU = False
+    # Under a vattu the ా-form head is used (ప్లా = 240,167,120; స్సా = 254,167,113),
+    # matching both the 4C keymap and Eenadu newsroom text.
+    USE_ALT_AA_FOR_VATTU = True
 
     # Article-level override
     if (
@@ -1109,10 +1133,27 @@ def translate_text(text, editorial_mode=False, homework_mode=None, strict_roundt
     n = len(text)
     token_id = 0
     
+    def _splits_syllable(key, start):
+        """True if protecting text[start:start+len(key)] would cut a syllable:
+        the match starts right after a halant (inside a conjunct, e.g. ర్|రెడ్డి),
+        is followed by a vowel sign or halant (e.g. దేశ|ా), or ends in a halant
+        that joins the next consonant (e.g. ఆర్|థిక). A following ం/ః is fine:
+        it is simply appended (సొ|ంత)."""
+        end = start + len(key)
+        if start > 0 and text[start - 1] == HALANT and 'క' <= key[0] <= 'హ':
+            return True
+        if end < n:
+            nxt = text[end]
+            if 'ా' <= nxt <= 'ౖ':
+                return True
+            if key[-1] == HALANT and 'క' <= nxt <= 'హ':
+                return True
+        return False
+
     while i < n:
         match_found = False
         for key in sorted_protect_keys:
-            if text.startswith(key, i):
+            if text.startswith(key, i) and not _splits_syllable(key, i):
                 token = f"__P_{token_id}__"
                 token_dict[token] = protect_mappings[key]
                 res_unicode.append(token)
