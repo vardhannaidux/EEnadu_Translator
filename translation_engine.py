@@ -9,7 +9,6 @@ import os
 import re
 import argparse
 import unicodedata
-from typing import List, Dict, Tuple, Optional, Any, Set
 from config import setup_logger
 
 logger = setup_logger("translation_engine")
@@ -35,7 +34,7 @@ from translation_mappings import (
 )
 
 # Import utils
-from linguistic_utils import segmentize, robust_encode, TeluguLanguageModel, GraphemeClusterSegmenter
+from linguistic_utils import segmentize, robust_encode, CP1252_SPECIALS
 
 # Pre-calculate sorted match keys and max lookahead for decoding optimization
 _MATCH_KEYS = sorted(REVERSE_MAP.keys(), key=len, reverse=True)
@@ -48,56 +47,7 @@ def _get_sorted_keys():
         _MAX_LOOKAHEAD = len(_MATCH_KEYS[0]) if _MATCH_KEYS else 1
     return _MATCH_KEYS, _MAX_LOOKAHEAD
 
-# =====================================================================
-# Module-level one-time initialization of mutable global state.
-# These mutations must NOT happen inside translate_text() to avoid
-# accumulating state across calls (root cause of inconsistent output).
-# =====================================================================
 import translation_mappings as _tm
-
-# Fix 1: Set required CONJUNCT_RULES entries once at startup.
-_tm.CONJUNCT_RULES[(_tm.U_KA, _tm.M_OO, None)] = [218, 193]
-_tm.CONJUNCT_RULES[(_tm.U_DHA, _tm.M_AA, None)] = [235, 197, 175]
-
-# Save canonical copies so homework mode can restore them after each call.
-_CONJUNCT_RULES_BACKUP = dict(_tm.CONJUNCT_RULES)
-
-# Fix 2: Set required CONSONANT head_ii overrides once at startup.
-try:
-    _tm.CONSONANTS[_tm.U_JA]['head_ii']  = _tm.CONSONANTS.get(_tm.U_JA,  {}).get('head_ii')  or 64
-    _tm.CONSONANTS[_tm.U_DHA]['head_ii'] = _tm.CONSONANTS.get(_tm.U_DHA, {}).get('head_ii') or 68
-    _tm.CONSONANTS[_tm.U_DA]['head_ii']  = _tm.CONSONANTS.get(_tm.U_DA,  {}).get('head_ii')  or 68
-except Exception:
-    pass
-
-# Fix 3: Populate FORCE_VATTU_BEFORE_POST once at startup.
-try:
-    _tm.FORCE_VATTU_BEFORE_POST.update({
-        (_tm.U_GA, _tm.M_EE, (_tm.U_RA,)),
-        (_tm.U_HA, None,     (_tm.U_KA, _tm.U_KA)),
-    })
-except Exception:
-    pass
-
-# Fix 4: Pre-populate CONJUNCT_LIBRARY with common words once at startup.
-# (deferred until render() is available — see _init_conjunct_library below)
-_CONJUNCT_LIBRARY_INITIALIZED = False
-
-def _init_conjunct_library():
-    """Populate CONJUNCT_LIBRARY once after render() is available."""
-    global _CONJUNCT_LIBRARY_INITIALIZED
-    if _CONJUNCT_LIBRARY_INITIALIZED:
-        return
-    try:
-        for w in ["టెక్", "కాంగ్రెస్", "రిజర్వే", "హక్కు"]:
-            try:
-                raw, preview, _ = render(w, editorial_mode=False)
-                _tm.CONJUNCT_LIBRARY[w] = raw.decode('cp1252', errors='replace')
-            except Exception:
-                continue
-        _CONJUNCT_LIBRARY_INITIALIZED = True
-    except Exception:
-        pass
 
 # =====================================================================
 # 1. Visual Assembly Engine Flags and Helpers (from engine.py)
@@ -105,6 +55,15 @@ def _init_conjunct_library():
 
 USE_ALT_AA_FOR_VATTU = True
 IS_SEVEN_PARAGRAPH = False
+
+# CONJUNCT_RULES that homework mode renders without (see translate_text).
+_HOMEWORK_SUPPRESS_KEYS = (
+    (_tm.U_KA, _tm.M_OO, None),
+    (_tm.U_DHA, _tm.M_AA, None),
+    (_tm.U_SA, _tm.M_OO, None),
+    (_tm.U_SA, _tm.M_O, None),
+    (_tm.U_SA, _tm.M_AU, None),
+)
 
 _MATRA_NAMES = {
     M_AA: 'aa', M_I: 'i', M_II: 'ii', M_U: 'u', M_UU: 'uu',
@@ -116,6 +75,16 @@ _TAIL_SUPPRESSING_MATRAS = {M_I, M_II, M_E, M_EE, M_AI, M_O, M_OO, M_AU}
 
 # Matras whose pre-hook is skipped when the consonant has a context-specific head or post-override
 _HEAD_OR_POST_REPLACING_MATRAS = {M_I, M_II, M_E, M_EE, M_O, M_OO, M_U}
+
+
+def _append_post_mods(result, post_mods):
+    """Append the trailing ం / ః (and similar) glyphs of a syllable."""
+    for mod in post_mods:
+        mp = MATRAS.get(mod, {}).get('post')
+        if mp:
+            if isinstance(mp, list): result.extend(mp)
+            else: result.append(mp)
+    return result
 
 
 def _consonant_uses_head_i(cinfo, matra):
@@ -159,39 +128,9 @@ def assemble_syllable(syl, editorial_mode=False):
         if char == HALANT:
             return [194]
         
-        # Check custom CP1252 high character mappings first
-        custom_map = {
-            8364: 128,  # €
-            8218: 130,  # ‚
-            402: 131,   # ƒ
-            8222: 132,  # „
-            8230: 133,  # …
-            8224: 134,  # †
-            8225: 135,  # ‡
-            710: 136,   # ˆ
-            8240: 137,  # ‰
-            352: 138,   # Š
-            8249: 139,  # ‹
-            338: 140,   # Œ
-            381: 142,   # Ž
-            8216: 145,  # ‘
-            8217: 146,  # ’
-            8220: 147,  # “
-            8221: 148,  # ”
-            8226: 149,  # •
-            8211: 150,  # –
-            8212: 151,  # —
-            732: 152,   # ˜
-            8482: 153,  # ™
-            353: 154,   # š
-            8250: 155,  # ›
-            339: 156,   # œ
-            382: 158,   # ž
-            376: 159,   # Ÿ
-        }
         o = ord(char)
-        if o in custom_map:
-            return [custom_map[o]]
+        if o in CP1252_SPECIALS:
+            return [CP1252_SPECIALS[o]]
             
         if o < 128:
             return [o]
@@ -251,11 +190,7 @@ def assemble_syllable(syl, editorial_mode=False):
             result = list(SPECIAL_RA_CLUSTERS["ప్రౌ"])
             
         if result is not None:
-            for mod in post_mods:
-                mp = MATRAS.get(mod, {}).get('post')
-                if mp:
-                    if isinstance(mp, list): result.extend(mp)
-                    else: result.append(mp)
+            _append_post_mods(result, post_mods)
             return result
 
     if base not in CONSONANTS:
@@ -284,11 +219,7 @@ def assemble_syllable(syl, editorial_mode=False):
     # head + halant-mark composition renders wrongly in the 4C font. ---
     if has_halant and not vattus_all and matra is None and base in HALANT_FORMS:
         result = list(HALANT_FORMS[base])
-        for mod in post_mods:
-            mp = MATRAS.get(mod, {}).get('post')
-            if mp:
-                if isinstance(mp, list): result.extend(mp)
-                else: result.append(mp)
+        _append_post_mods(result, post_mods)
         return result
 
     # --- 1. Syllable-level Conjunct Rules (Highest Priority) ---
@@ -301,31 +232,19 @@ def assemble_syllable(syl, editorial_mode=False):
             rule_key_none = (base, matra, None)
             if rule_key_none in CONJUNCT_RULES:
                 result = list(CONJUNCT_RULES[rule_key_none])
-                for mod in post_mods:
-                    mp = MATRAS.get(mod, {}).get('post')
-                    if mp:
-                        if isinstance(mp, list): result.extend(mp)
-                        else: result.append(mp)
+                _append_post_mods(result, post_mods)
                 return result
         else:
             rule_key_multi = (base, matra, tuple(vattus_all))
             if rule_key_multi in CONJUNCT_RULES:
                 result = list(CONJUNCT_RULES[rule_key_multi])
-                for mod in post_mods:
-                    mp = MATRAS.get(mod, {}).get('post')
-                    if mp:
-                        if isinstance(mp, list): result.extend(mp)
-                        else: result.append(mp)
+                _append_post_mods(result, post_mods)
                 return result
             if len(vattus_all) == 1:
                 rule_key_single = (base, matra, vattus_all[0])
                 if rule_key_single in CONJUNCT_RULES:
                     result = list(CONJUNCT_RULES[rule_key_single])
-                    for mod in post_mods:
-                        mp = MATRAS.get(mod, {}).get('post')
-                        if mp:
-                            if isinstance(mp, list): result.extend(mp)
-                            else: result.append(mp)
+                    _append_post_mods(result, post_mods)
                     return result
 
     if (IS_SEVEN_PARAGRAPH or base in {U_YA, U_SA, U_SHA, U_RA, U_LA}) and matra in {M_O, M_OO}:
@@ -350,11 +269,7 @@ def assemble_syllable(syl, editorial_mode=False):
                 if v == '\u0C15':
                     vb = [101] if base != '\u0C30' and (base == '\u0C37' or matra in {M_I, M_II, M_U, M_UU, M_O, M_OO}) else [92]
                 if vb: result.extend(vb)
-            for mod in post_mods:
-                mp = MATRAS.get(mod, {}).get('post')
-                if mp:
-                    if isinstance(mp, list): result.extend(mp)
-                    else: result.append(mp)
+            _append_post_mods(result, post_mods)
             return result
 
     # --- 1.5 7-paragraph M_RU rendering to '?' (63) ---
@@ -366,22 +281,14 @@ def assemble_syllable(syl, editorial_mode=False):
         tail = cinfo.get('tail')
         if tail: p3.append(tail)
         p3.append(63)
-        for mod in post_mods:
-            mp = MATRAS.get(mod, {}).get('post')
-            if mp:
-                if isinstance(mp, list): p3.extend(mp)
-                else: p3.append(mp)
+        _append_post_mods(p3, post_mods)
         return p2 + p3
 
     # --- 2. matra_override (full sequence replacement) ---
     matra_override = cinfo.get('matra_override', {})
     if matra in matra_override:
         result = list(matra_override[matra])
-        for mod in post_mods:
-            mp = MATRAS.get(mod, {}).get('post')
-            if mp:
-                if isinstance(mp, list): result.extend(mp)
-                else: result.append(mp)
+        _append_post_mods(result, post_mods)
         return result
 
     p1, p2, p3 = [], [], []
@@ -828,9 +735,8 @@ def normalize_telugu_input(text, editorial_mode=False, homework_mode=False):
         text = text.replace("అభయాన్", "అభియాన్")
 
     try:
-        import translation_mappings
         byte_to_tel = {}
-        for mchar, minfo in translation_mappings.MATRAS.items():
+        for mchar, minfo in _tm.MATRAS.items():
             for key in ('pre', 'post', 'alt_post'):
                 val = minfo.get(key)
                 if val:
@@ -839,7 +745,7 @@ def normalize_telugu_input(text, editorial_mode=False, homework_mode=False):
                             byte_to_tel[b] = mchar
                     else:
                         byte_to_tel[val] = mchar
-        for cchar, cinfo in translation_mappings.CONSONANTS.items():
+        for cchar, cinfo in _tm.CONSONANTS.items():
             for fld in ('head','tail','head_aa','head_i','head_ii','head_ee','head_oo','head_e','head2'):
                 b = cinfo.get(fld)
                 if isinstance(b, int):
@@ -1057,15 +963,9 @@ def translate_text(text, editorial_mode=False, homework_mode=None, strict_roundt
 """
     
     if editorial_mode or homework_mode is not None:
-        lm = TeluguLanguageModel()
-        def replace_word(match):
-            w = match.group(0)
-            if w == "సాంకతిక":
-                return "సాంకేతిక"
-            return w
-        text = re.sub(r'[\u0c00-\u0c7f]+', replace_word, text)
-    
-    _ = GraphemeClusterSegmenter.split_into_graphemes(text)
+        # Fix a common misspelling (whole word only).
+        text = re.sub(r'(?<![\u0c00-\u0c7f])సాంకతిక(?![\u0c00-\u0c7f])', 'సాంకేతిక', text)
+
     text = normalize_telugu_input(text, editorial_mode=editorial_mode, homework_mode=is_homework)
     
     if strict_roundtrip:
@@ -1078,38 +978,14 @@ def translate_text(text, editorial_mode=False, homework_mode=None, strict_roundt
 
     token_dict = {}
     protect_mappings = {}
-    
-    import translation_mappings
-
-    # Ensure one-time CONJUNCT_LIBRARY is populated (safe to call repeatedly).
-    _init_conjunct_library()
-
-    # Keys that homework mode must temporarily suppress.
-    _HOMEWORK_SUPPRESS_KEYS = [
-        (translation_mappings.U_KA, translation_mappings.M_OO, None),
-        (translation_mappings.U_DHA, translation_mappings.M_AA, None),
-        (translation_mappings.U_SA, translation_mappings.M_OO, None),
-        (translation_mappings.U_SA, translation_mappings.M_O, None),
-        (translation_mappings.U_SA, translation_mappings.M_AU, None),
-    ]
-
-    # Temporarily suppress homework-incompatible CONJUNCT_RULES for this call only.
-    _suppressed_rules = {}
-    if is_homework:
-        for rule_key in _HOMEWORK_SUPPRESS_KEYS:
-            if rule_key in translation_mappings.CONJUNCT_RULES:
-                _suppressed_rules[rule_key] = translation_mappings.CONJUNCT_RULES.pop(rule_key)
 
     if is_homework:
-        from translation_mappings import HOMEWORK_MAPPINGS
-        for key, val in HOMEWORK_MAPPINGS.items():
+        for key, val in _tm.HOMEWORK_MAPPINGS.items():
             norm_key = unicodedata.normalize("NFC", key)
             protect_mappings[norm_key] = val
             
     for key, val in PHRASE_MAPPINGS.items():
         if is_homework and key in ("మధ్యాహ్నం", "భోజనం", "సмаవేశం", "సమావేశాలు", "పబ్లిక్", "ఫలితాలు"):
-            continue
-        if is_seven_paragraph and key in ("విశ్వవిద్యాలయాల", "ఫలితాలు"):
             continue
         if (is_seven_paragraph or is_homework) and key in ("విశ్వవిద్యాలయాల", "ఫలితాలు", "జీ", "తీ", "నీ", "ధీ"):
             continue
@@ -1119,7 +995,6 @@ def translate_text(text, editorial_mode=False, homework_mode=None, strict_roundt
         if norm_key not in protect_mappings:
             protect_mappings[norm_key] = val
 
-    from translation_mappings import SPECIAL_RA_CLUSTERS
     for key, val in SPECIAL_RA_CLUSTERS.items():
         norm_key = unicodedata.normalize("NFC", key)
         if norm_key not in protect_mappings:
@@ -1193,18 +1068,28 @@ def translate_text(text, editorial_mode=False, homework_mode=None, strict_roundt
     if editorial_mode:
         corrections.update(normalize_corrections_dict(EDITORIAL_CORRECTIONS))
         
-    for line in lines:
-        if not line or line.isspace():
-            translated_lines.append("")
-            continue
-        raw_bytes, preview_str, _ = render(line, editorial_mode=editorial_mode)
-        
-        preview_str = re.sub(r'(vÞ¥OªéÙ)\s+(ì«u)', r'\1, \2', preview_str)
-        if editorial_mode:
-            preview_str = re.sub(r'(šàjô¢ªûÂ)\s+(÷ªÙ)', r'\1, \2', preview_str)
-            
-        translated_lines.append(preview_str)
-        
+    # Homework mode renders without a few CONJUNCT_RULES; remove them for this
+    # call only and always put them back, even if rendering raises.
+    suppressed_rules = {}
+    if is_homework:
+        for rule_key in _HOMEWORK_SUPPRESS_KEYS:
+            if rule_key in _tm.CONJUNCT_RULES:
+                suppressed_rules[rule_key] = _tm.CONJUNCT_RULES.pop(rule_key)
+    try:
+        for line in lines:
+            if not line or line.isspace():
+                translated_lines.append("")
+                continue
+            raw_bytes, preview_str, _ = render(line, editorial_mode=editorial_mode)
+
+            preview_str = re.sub(r'(vÞ¥OªéÙ)\s+(ì«u)', r'\1, \2', preview_str)
+            if editorial_mode:
+                preview_str = re.sub(r'(šàjô¢ªûÂ)\s+(÷ªÙ)', r'\1, \2', preview_str)
+
+            translated_lines.append(preview_str)
+    finally:
+        _tm.CONJUNCT_RULES.update(suppressed_rules)
+
     output_text = '\n'.join(translated_lines)
     output_text = apply_longest_match_replacements(output_text, corrections)
         
@@ -1213,12 +1098,6 @@ def translate_text(text, editorial_mode=False, homework_mode=None, strict_roundt
 
     if token_dict:
         output_text = apply_longest_match_replacements(output_text, token_dict)
-
-    # Restore any CONJUNCT_RULES that were temporarily suppressed for homework mode.
-    # This MUST run before returning so subsequent non-homework calls are unaffected.
-    if _suppressed_rules:
-        import translation_mappings as _tm_restore
-        _tm_restore.CONJUNCT_RULES.update(_suppressed_rules)
 
     return output_text
 

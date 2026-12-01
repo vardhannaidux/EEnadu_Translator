@@ -70,4 +70,4 @@ Open `http://localhost:8000` to access the application.
 # Start container orchestration
 docker-compose up --build
 ```
-This mounts local folders for active logging (`logs/`) and user preferences (`sandbox/`) outside the container.
+This mounts local folders for active logging (`logs/`) and user preferences (`userdata/`) outside the container.

@@ -10,9 +10,7 @@ htmlcov/
 
 # Local configuration and logs
 logs/
-sandbox/config.json
-sandbox/autosave_backup.txt
-sandbox/*.tmp
+userdata/
 *.tmp
 
 # Environment folders

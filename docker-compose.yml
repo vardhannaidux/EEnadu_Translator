@@ -10,4 +10,4 @@ services:
       - LOG_LEVEL=INFO
     volumes:
       - ./logs:/app/logs
-      - ./sandbox:/app/sandbox
+      - ./userdata:/app/userdata

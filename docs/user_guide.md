@@ -52,7 +52,7 @@ cat input.txt | python translation_engine.py > output.txt
 
 ## 3. Configuration Settings
 
-Configurations are saved automatically in [sandbox/config.json](file:///e:/translator/translator/sandbox/config.json). You can edit this file to customize:
+Configurations are saved automatically in `userdata/config.json`. You can edit this file to customize:
 - `window_geometry`: Preserves the dimensions and coordinates of the desktop window.
 - `font_size`: Sets the font size of the text boxes.
 - `font_family`: Changes the text interface font (defaults to `"Segoe UI"`).

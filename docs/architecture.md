@@ -34,10 +34,10 @@ graph TD
 
 ### 4. [translation_mappings.py](file:///e:/translator/translator/translation_mappings.py) (Mapping Data Tables)
 - Hardcoded consonant, matra, and conjunct mapping definitions.
-- Generates dynamic reverse lookups and imports external overrides from `sandbox/`.
+- Generates the reverse (legacy → Unicode) lookup table at import time.
 
 ### 5. [config.py](file:///e:/translator/translator/config.py) (System settings & Logger)
-- Centralized configuration system loading/saving from `sandbox/config.json`.
+- Centralized configuration system loading/saving from `userdata/config.json`.
 - Configures thread-safe rotating file handlers saving to `logs/translator.log`.
 
 ---

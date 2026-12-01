@@ -8,7 +8,7 @@ This guide helps resolve common rendering, configuration, and runtime errors in 
 
 ### Problem: Output text looks like garbage CP1252 symbols (e.g., "ë¯yô¢í£²è…")
 - **Cause**: This is normal. The 4C Lipika system relies on CP1252 characters to represent Telugu shapes visually.
-- **Fix**: Install the `4CEENADU_0.TTF` font provided in the repository on your system. In your publishing program (InDesign, PageMaker, Illustrator), select the pasted text and change its font to **4C Eenadu** (or **4C Lipika**). The garbage characters will transform into standard Telugu script.
+- **Fix**: Install the `reference/4CEENADU_0.TTF` font provided in the repository on your system. In your publishing program (InDesign, PageMaker, Illustrator), select the pasted text and change its font to **4C Eenadu** (or **4C Lipika**). The garbage characters will transform into standard Telugu script.
 
 ---
 
@@ -27,7 +27,7 @@ All error traces and operational logs are written to:
 
 ### Config Level Setting
 To enable verbose debugging:
-1. Open [sandbox/config.json](file:///e:/translator/translator/sandbox/config.json)
+1. Open `userdata/config.json`
 2. Modify the `"log_level"` setting to `"DEBUG"`:
    ```json
    "log_level": "DEBUG"

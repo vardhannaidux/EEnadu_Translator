@@ -42,34 +42,27 @@ This **Web Application** makes this translator publicly available to anyone with
 
 ```text
 translator/
+├── translation_engine.py           # Unicode → 4C Lipika engine (syllable assembly, phrases, CLI)
+├── translation_mappings.py         # Glyph tables: consonants, vowel signs, conjunct rules, phrases
+├── linguistic_utils.py             # Telugu syllable segmenter and CP1252 byte encoder
+├── config.py                       # Desktop settings (userdata/config.json) and rotating logger
+├── app.py                          # Tkinter desktop application
 ├── backend/
 │   ├── main.py                     # FastAPI application entrypoint (REST endpoints)
-│   ├── services.py                 # File & text translation service engines (.docx, .txt)
+│   ├── services.py                 # File & text translation services (.docx, .txt)
 │   ├── schemas.py                  # Pydantic validation schemas
-│   ├── config.py                   # Central settings (CORS, Rate limits, limits)
-│   └── tests/                      # API endpoint unit tests
-├── frontend/
-│   ├── index.html                  # Main responsive Single-Page UI
-│   ├── style.css                   # Premium CSS styles (Glassmorphism, Catppuccin Mocha)
-│   └── script.js                   # JavaScript actions, AJAX progress bars, theme toggle
-├── docs/                           # System documentation guides
-│   ├── architecture.md             # Desktop architecture overview
-│   ├── web_api.md                  # Web REST API schemas & payload details
-│   └── deployment.md               # Render, Railway and Docker instructions
-├── requirements.txt                # Python backend package dependencies
-├── Dockerfile                      # Production Docker builder and runner
-├── docker-compose.yml              # Local container orchestrator
-├── render.yaml                     # Render Blueprint deploy manifest
-├── Procfile                        # Heroku/Render process script
-├── runtime.txt                     # Specify python runner version
-├── .gitignore                      # Git ignore parameters
-├── LICENSE                         # MIT License
-├── CHANGELOG.md                    # Changelog updates
-├── CONTRIBUTING.md                 # Open-source contributing manual
-├── SECURITY.md                     # Security report guidelines
-└── .github/
-    └── workflows/
-        └── ci.yml                  # GitHub Actions continuous integration workflow
+│   ├── config.py                   # Web settings (CORS, rate limits, upload limits)
+│   └── tests/                      # API endpoint tests
+├── tests/                          # Translation regression tests (newsroom words, keymap, paragraphs)
+├── frontend-src/                   # React + Vite source for the web UI (`npm run build` → frontend/)
+├── frontend/                       # Built web UI served by the backend
+├── reference/                      # 4C Eenadu font and 4C Lipika keymaps used to verify mappings
+├── docs/                           # Architecture, API, deployment, user guide, troubleshooting
+├── requirements.txt                # Python dependencies
+├── Dockerfile / docker-compose.yml # Container build and local run
+├── render.yaml / Procfile          # Render / Heroku deployment
+├── runtime.txt                     # Python version for hosted deploys
+└── .github/workflows/ci.yml        # CI: runs the test suite
 ```
 
 ---

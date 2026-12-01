@@ -10,8 +10,8 @@ import logging
 from logging.handlers import RotatingFileHandler
 from typing import Any, Dict
 
-# Ensure sandbox and logs folders exist
-os.makedirs("sandbox", exist_ok=True)
+# Ensure the user-settings and logs folders exist
+os.makedirs("userdata", exist_ok=True)
 os.makedirs("logs", exist_ok=True)
 
 class ConfigurationError(Exception):
@@ -21,7 +21,7 @@ class ConfigurationError(Exception):
 class ConfigurationManager:
     """
     Manages loading, saving, and querying configuration options for the application.
-    Settings are persisted to 'sandbox/config.json'.
+    Settings are persisted to 'userdata/config.json'.
     """
     DEFAULT_CONFIG: Dict[str, Any] = {
         "window_geometry": "750x700",
@@ -30,10 +30,10 @@ class ConfigurationManager:
         "theme": "mocha",
         "log_level": "INFO",
         "autosave_enabled": True,
-        "backup_path": "sandbox/autosave_backup.txt",
+        "backup_path": "userdata/autosave_backup.txt",
     }
     
-    CONFIG_PATH: str = "sandbox/config.json"
+    CONFIG_PATH: str = "userdata/config.json"
     
     def __init__(self) -> None:
         self.settings: Dict[str, Any] = {}
